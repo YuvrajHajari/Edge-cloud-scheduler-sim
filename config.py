@@ -140,6 +140,20 @@ NODE_SPECS = {
 OFFLOAD_TARGETS = ["edge_1", "edge_2", "cloud"]
 
 
+@dataclass(frozen=True)
+class BurstConfig:
+    """
+    Two-state Markov-modulated Poisson process (MMPP-2) for bursty traffic.
+    The modulating chain alternates between a NORMAL state (rate x1) and a
+    BURST state (rate x `burst_multiplier`), with exponentially distributed
+    sojourn times. Long-run fraction of time in BURST is
+    mean_burst_ms / (mean_burst_ms + mean_normal_ms).
+    """
+    burst_multiplier: float = 3.0
+    mean_normal_ms: float = 4500.0
+    mean_burst_ms: float = 500.0
+
+
 @dataclass
 class SimConfig:
     """Top-level experiment knobs."""
@@ -153,8 +167,31 @@ class SimConfig:
     latency_norm_ms: float = 200.0
     energy_norm_mj: float = 500.0
 
+    # --- v2 extensions (all default to the legacy behaviour) -------------
+    # topology: {name: NodeSpec}. None -> the fixed legacy NODE_SPECS.
+    topology: dict = None
+    # drain_ms: after sim_time_ms, arrivals stop but the simulation keeps
+    # running this long so in-flight work can finish. Tasks STILL unfinished
+    # at the end are counted as deadline misses by metrics.full_summary.
+    # Choosing drain_ms > max deadline makes that count exact (any task
+    # unfinished drain_ms after arrivals stop has provably missed). 0 keeps
+    # the legacy hard cutoff (which silently censors unfinished tasks).
+    drain_ms: float = 0.0
+    # burst: optional BurstConfig -> MMPP-2 arrivals instead of Poisson.
+    burst: BurstConfig = None
+
 
 DEFAULT_SIM_CONFIG = SimConfig()
+
+
+def offload_targets(nodes: dict) -> list:
+    """Every node an offload decision may target (all non-local nodes), in
+    dict order. For the legacy topology this is exactly OFFLOAD_TARGETS."""
+    return [n for n, nd in nodes.items() if nd.spec.node_type != NodeType.LOCAL_DEVICE]
+
+
+def edge_targets(nodes: dict) -> list:
+    return [n for n, nd in nodes.items() if nd.spec.node_type == NodeType.EDGE_SERVER]
 
 
 def scaled_config(base: SimConfig, load_multiplier: float) -> SimConfig:
@@ -170,3 +207,8 @@ def scaled_config(base: SimConfig, load_multiplier: float) -> SimConfig:
         microservice_arrival_rate=base.microservice_arrival_rate * load_multiplier,
         ai_task_arrival_rate=base.ai_task_arrival_rate * load_multiplier,
     )
+
+
+# Data-flow note: NodeSpec is frozen; a time-varying link (bandwidth drop /
+# extra propagation delay) is applied by ComputeNode.effective_spec(), never
+# by mutating NODE_SPECS.

@@ -12,6 +12,9 @@ for a free core. This is more faithful to a live system and is precisely
 why the brief specifies SimPy over an analytical model.
 """
 
+import bisect
+import dataclasses
+
 import simpy
 
 from config import NodeSpec
@@ -52,6 +55,75 @@ class ComputeNode:
         # committing to a node, the way a scheduler with perfect state
         # visibility would. See oracle_scheduler.py for how it's used.
         self.core_free_times = [0.0] * spec.cores
+
+        # --- v2 exact bookkeeping (used by predictor.py and v2 policies) ---
+        # pending: task_id -> (arrival_at_node_ms, proc_ms, priority, seq)
+        #   for every task COMMITTED to this node (decision made) that has
+        #   not yet been granted a core -- including tasks still in transit.
+        # running_ends: task_id/phantom key -> end time of work currently
+        #   holding a core (real tasks and disruption phantoms alike).
+        self.pending = {}
+        self.running_ends = {}
+        self.seized_cores = 0          # cores held by an active disruption
+        self.running_count = [0, 0]    # real tasks holding a core, by priority (0=micro, 1=AI)
+        # Per-class pending lists sorted by (arrival_at_node, seq): FIFO order
+        # within a class, which is all the priority replay needs (predictor.py).
+        self.pending_lists = ([], [])
+        self.pending_n = [0, 0]
+        self.pending_work = [0.0, 0.0]
+        self.bw_factor = 1.0           # multiplicative bandwidth factor (link degradation)
+        self.extra_delay_ms = 0.0      # additive propagation delay (link degradation)
+        self._seq = 0
+
+    def effective_spec(self) -> NodeSpec:
+        """The spec as it currently behaves, including any live link
+        degradation. Identical object to self.spec when the link is healthy,
+        so legacy code paths are bit-for-bit unchanged."""
+        if self.bw_factor == 1.0 and self.extra_delay_ms == 0.0:
+            return self.spec
+        return dataclasses.replace(
+            self.spec,
+            bandwidth_mbps=self.spec.bandwidth_mbps * self.bw_factor,
+            prop_delay_ms=self.spec.prop_delay_ms + self.extra_delay_ms,
+        )
+
+    @property
+    def available_cores(self) -> int:
+        """Cores not taken away by an active disruption."""
+        return self.spec.cores - self.seized_cores
+
+    def backlog_ms(self, priority=None) -> float:
+        """Total committed-but-not-started processing work (ms) on this
+        node, optionally restricted to one priority class."""
+        if priority is None:
+            return self.pending_work[0] + self.pending_work[1]
+        return self.pending_work[priority]
+
+    def pending_count(self, priority=None) -> int:
+        if priority is None:
+            return self.pending_n[0] + self.pending_n[1]
+        return self.pending_n[priority]
+
+    def commit(self, task_id, arrival_at_node, proc, priority):
+        seq = self.next_seq()
+        self.pending[task_id] = (arrival_at_node, proc, priority, seq)
+        bisect.insort(self.pending_lists[priority], (arrival_at_node, seq, proc, task_id))
+        self.pending_n[priority] += 1
+        self.pending_work[priority] += proc
+
+    def grant(self, task_id):
+        arrival, proc, priority, seq = self.pending.pop(task_id)
+        lst = self.pending_lists[priority]
+        if lst and lst[0][3] == task_id:
+            lst.pop(0)
+        else:  # tie at identical arrival times -> remove explicitly
+            lst.remove((arrival, seq, proc, task_id))
+        self.pending_n[priority] -= 1
+        self.pending_work[priority] -= proc
+
+    def next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
 
     @property
     def queue_length(self) -> int:

@@ -1,0 +1,8 @@
+[seed 0] ep  19  train_obj=2.1285  val(m=0)=1.7799  (base 0.4128, PA-oracle 0.7136, best 1.7799@19)  368s
+[seed 1] ep  19  train_obj=1.8217  val(m=0)=1.5307  (base 0.4128, PA-oracle 0.7136, best 1.5307@19)  375s
+[seed 1] ep  29  train_obj=1.2148  val(m=0)=1.1639  (base 0.4128, PA-oracle 0.7136, best 1.1639@29)  537s
+[seed 0] ep  29  train_obj=1.0183  val(m=0)=1.6527  (base 0.4128, PA-oracle 0.7136, best 1.6527@29)  562s
+[seed 1] margin scores {0.0: 1.1639378457462617, 0.01: 1.137175972742033, 0.03: 1.1365354514372, 0.1: 1.1593236215160776, 0.3: 1.0449795036240686} -> margin 0.3 (base 0.4128)
+== seed 1: validation objective 1.0450 (checkpoint ep 29, tuned margin) vs base heuristic 0.4128: not better
+[seed 0] margin scores {0.0: 1.6526616208614753, 0.01: 1.7475479354921106, 0.03: 1.655520519857425, 0.1: 1.4571435076510315, 0.3: 1.3539123166990459} -> margin 0.3 (base 0.4128)
+== seed 0: validation objective 1.3539 (checkpoint ep 29, tuned margin) vs base heuristic 0.4128: not better

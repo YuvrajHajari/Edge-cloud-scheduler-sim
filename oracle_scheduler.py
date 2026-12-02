@@ -27,7 +27,7 @@ to aim at or exceed (an RL agent CAN beat a myopic oracle, precisely by
 learning to account for downstream/future effects a myopic policy ignores).
 """
 
-from config import OFFLOAD_TARGETS, SimConfig
+from config import SimConfig, offload_targets
 from schedulers import BaseScheduler
 
 
@@ -41,9 +41,9 @@ class OracleScheduler(BaseScheduler):
         now = task.arrival_time_ms  # scheduling decision happens at arrival
         best_node, best_cost = None, float("inf")
 
-        for name in OFFLOAD_TARGETS:
+        for name in offload_targets(nodes):
             node = nodes[name]
-            spec = node.spec
+            spec = node.effective_spec()
 
             tx_delay = task.transmission_delay_ms(spec)
             predicted_arrival = now + tx_delay

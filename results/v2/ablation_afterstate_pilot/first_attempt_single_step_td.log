@@ -1,0 +1,2 @@
+[seed 3] ep  19  train_obj=2.4232  val=1.8893  (PA-oracle ref 0.6898, best 1.8893@19)  503s
+[seed 4] ep  19  train_obj=1.4618  val=2.2289  (PA-oracle ref 0.6898, best 2.2289@19)  569s

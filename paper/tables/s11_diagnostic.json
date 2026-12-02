@@ -1,0 +1,124 @@
+{
+ "reservation_eft": {
+  "seeds": [
+   1000,
+   1001,
+   1002,
+   1003,
+   1004,
+   1005
+  ],
+  "microservices": 98667,
+  "micro_misses": 4081,
+  "by_arrival_window": {
+   "8_to_13s": 4064,
+   "before_8s": 17
+  },
+  "by_node": {
+   "edge_1": 801,
+   "edge_2": 2642,
+   "cloud": 638
+  },
+  "micro_dispatched_8_to_13s": {
+   "edge_1": 8961,
+   "edge_2": 17259,
+   "cloud": 1817
+  },
+  "ai_dispatched_8_to_13s": {
+   "cloud": 1885,
+   "edge_2": 9
+  }
+ },
+ "es_rule_run1": {
+  "seeds": [
+   1000,
+   1001,
+   1002,
+   1003,
+   1004,
+   1005
+  ],
+  "microservices": 98667,
+  "micro_misses": 388,
+  "by_arrival_window": {
+   "8_to_13s": 286,
+   "after_13s": 91,
+   "before_8s": 11
+  },
+  "by_node": {
+   "cloud": 284,
+   "edge_2": 83,
+   "edge_1": 21
+  },
+  "micro_dispatched_8_to_13s": {
+   "edge_1": 3172,
+   "edge_2": 21666,
+   "cloud": 3199
+  },
+  "ai_dispatched_8_to_13s": {
+   "cloud": 1878,
+   "edge_2": 16
+  }
+ },
+ "reservation_eft_backlog": {
+  "seeds": [
+   1000,
+   1001,
+   1002,
+   1003,
+   1004,
+   1005
+  ],
+  "microservices": 98667,
+  "micro_misses": 355,
+  "by_arrival_window": {
+   "8_to_13s": 344,
+   "before_8s": 11
+  },
+  "by_node": {
+   "cloud": 250,
+   "edge_2": 84,
+   "edge_1": 21
+  },
+  "micro_dispatched_8_to_13s": {
+   "edge_2": 19766,
+   "edge_1": 5574,
+   "cloud": 2697
+  },
+  "ai_dispatched_8_to_13s": {
+   "cloud": 1884,
+   "edge_2": 10
+  }
+ },
+ "es_rule_run0": {
+  "seeds": [
+   1000,
+   1001,
+   1002,
+   1003,
+   1004,
+   1005
+  ],
+  "microservices": 98667,
+  "micro_misses": 3028,
+  "by_arrival_window": {
+   "8_to_13s": 2811,
+   "after_13s": 189,
+   "before_8s": 28
+  },
+  "by_node": {
+   "cloud": 848,
+   "edge_2": 1898,
+   "edge_1": 282
+  },
+  "micro_dispatched_8_to_13s": {
+   "edge_2": 18365,
+   "cloud": 2212,
+   "edge_1": 7460
+  },
+  "ai_dispatched_8_to_13s": {
+   "cloud": 1890,
+   "edge_2": 4
+  }
+ }
+}

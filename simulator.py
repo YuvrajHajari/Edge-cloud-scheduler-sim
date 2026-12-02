@@ -18,7 +18,8 @@ from schedulers import BaseScheduler
 
 class NetworkSimulator:
     def __init__(self, scheduler: BaseScheduler, cfg: SimConfig = DEFAULT_SIM_CONFIG,
-                 seed: int = None, monitor_interval_ms: float = None, disruptions: list = None):
+                 seed: int = None, monitor_interval_ms: float = None, disruptions: list = None,
+                 link_events: list = None):
         """
         disruptions: optional list of (node_name, start_ms, end_ms, reduced_capacity)
         tuples. At start_ms, (original_cores - reduced_capacity) "phantom"
@@ -27,29 +28,48 @@ class NetworkSimulator:
         loss without needing to forcibly evict already-running tasks (which
         would be unrealistic). Real tasks simply see fewer available cores
         for the disruption's duration.
+
+        link_events: optional list of (node_name, start_ms, end_ms,
+        bw_factor, extra_delay_ms) tuples. During [start_ms, end_ms) the
+        link to node_name runs at bw_factor x its nominal bandwidth with
+        extra_delay_ms added propagation delay (e.g. a congested or
+        rerouted WAN path to the cloud). Applies to tasks whose transmission
+        STARTS inside the window.
         """
         self.cfg = cfg
         self.rng = random.Random(seed if seed is not None else cfg.random_seed)
         self.env = simpy.Environment()
         self.scheduler = scheduler
 
+        topology = cfg.topology if cfg.topology is not None else NODE_SPECS
         self.nodes = {
             name: ComputeNode(self.env, name, spec)
-            for name, spec in NODE_SPECS.items()
+            for name, spec in topology.items()
         }
 
         self.completed_tasks = []
+        self.arrived_tasks = []
+        self.in_system = 0
         self.timeseries = []
         self._monitor_interval_ms = monitor_interval_ms
         self.disruptions = disruptions or []
+        self.link_events = link_events or []
+
+        # Optional scheduler hooks (v2 learning agents): attach(sim) once,
+        # on_task_complete(task, sim) after every completion.
+        if hasattr(scheduler, "attach"):
+            scheduler.attach(self)
+        self._on_complete_hook = getattr(scheduler, "on_task_complete", None)
 
     def _on_arrival(self, task):
+        self.arrived_tasks.append(task)
+        self.in_system += 1
         self.env.process(self._execute_task(task))
 
     def _execute_task(self, task):
         node_name = self.scheduler.choose_node(task, self.nodes)
         node = self.nodes[node_name]
-        spec = node.spec
+        spec = node.effective_spec()  # == node.spec unless the link is degraded
 
         tx_delay = task.transmission_delay_ms(spec)
         proc_delay = task.processing_delay_ms(spec)
@@ -72,14 +92,22 @@ class NetworkSimulator:
         virtual_start = max(arrival_at_node, node.core_free_times[idx])
         node.core_free_times[idx] = virtual_start + proc_delay
 
+        priority = 0 if task.task_type == TaskType.MICROSERVICE else 1
+        # v2 exact bookkeeping: committed-but-not-started work on this node.
+        node.commit(task.task_id, arrival_at_node, proc_delay, priority)
+
         yield self.env.timeout(tx_delay)
 
-        priority = 0 if task.task_type == TaskType.MICROSERVICE else 1
         queue_enter_time = self.env.now
         with node.resource.request(priority=priority) as req:
             yield req
             queue_delay = self.env.now - queue_enter_time
+            node.grant(task.task_id)
+            node.running_ends[task.task_id] = self.env.now + proc_delay
+            node.running_count[priority] += 1
             yield self.env.timeout(proc_delay)
+            del node.running_ends[task.task_id]
+            node.running_count[priority] -= 1
 
         task.assigned_node = node_name
         task.tx_delay_ms = tx_delay
@@ -96,6 +124,16 @@ class NetworkSimulator:
         node.total_busy_time_ms += proc_delay
 
         self.completed_tasks.append(task)
+        self.in_system -= 1
+        if self._on_complete_hook is not None:
+            self._on_complete_hook(task, self)
+
+    def _link_event(self, node_name, start_ms, end_ms, bw_factor, extra_delay_ms):
+        yield self.env.timeout(max(0.0, start_ms - self.env.now))
+        node = self.nodes[node_name]
+        node.bw_factor, node.extra_delay_ms = bw_factor, extra_delay_ms
+        yield self.env.timeout(max(0.0, end_ms - self.env.now))
+        node.bw_factor, node.extra_delay_ms = 1.0, 0.0
 
     def _monitor_process(self):
         while True:
@@ -129,15 +167,19 @@ class NetworkSimulator:
         for _ in range(n_seize):
             req = node.resource.request(priority=-1)  # highest priority: jumps ahead of all real tasks
             holds.append(req)
-        for req in holds:
+        for i, req in enumerate(holds):
             yield req
             # Mark one bookkeeping slot as occupied until the disruption ends,
             # so predictive schedulers see the real reduced capacity.
             idx = node.core_free_times.index(min(node.core_free_times))
             node.core_free_times[idx] = end_ms
+            node.seized_cores += 1
+            node.running_ends[("phantom", start_ms, i)] = end_ms
         yield self.env.timeout(max(0.0, end_ms - self.env.now))
-        for req in holds:
+        for i, req in enumerate(holds):
             node.resource.release(req)
+            node.seized_cores -= 1
+            del node.running_ends[("phantom", start_ms, i)]
 
     def run(self):
         start_generators(self.env, self.cfg, self.rng, self._on_arrival)
@@ -145,5 +187,7 @@ class NetworkSimulator:
             self.env.process(self._monitor_process())
         for (node_name, start_ms, end_ms, reduced_capacity) in self.disruptions:
             self.env.process(self._phantom_hold(node_name, start_ms, end_ms, reduced_capacity))
-        self.env.run(until=self.cfg.sim_time_ms)
+        for ev in self.link_events:
+            self.env.process(self._link_event(*ev))
+        self.env.run(until=self.cfg.sim_time_ms + self.cfg.drain_ms)
         return self.completed_tasks

@@ -1,0 +1,490 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{url}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\newcommand{\REFT}{Reservation-EFT}
+
+\begin{document}
+
+\title{When Does Learning Help Edge Offloading? A Priority-Exact Cost Model, a Core-Reservation Heuristic, and Evolution-Strategy Rules Under Compound Stress}
+
+\author{Yuvraj~Singh~Hajari%
+\thanks{Y.~S.~Hajari is with the Department of Computer Science and Engineering, Vellore Institute of Technology, Chennai, India (e-mail: yuvrajhajari@gmail.com).}}
+
+\markboth{Manuscript submitted for review}{Hajari: When Does Learning Help Edge Offloading?}
+
+\maketitle
+
+\begin{abstract}
+A common completion-time model for cloud-edge offloading projects every server as a first-in, first-out schedule, while the edge servers in our simulator run latency-critical microservices ahead of queued AI inference. At twice the nominal load this mismatch mispredicts microservice waits by 2,474 ms on average, and a myopic oracle that trusts the projection misses 80.18\% of microservice deadlines while a static type-aware rule misses none. An exact replay of non-preemptive priority scheduling errs by 0.82 ms and lowers that miss rate to 23.62\%; a core-reservation heuristic (\REFT) brings it to zero. A 20-parameter linear rule trained with evolution strategies from that heuristic, compared with 11 baselines on 11 scenarios fixed before the learned rule was designed, using 20 held-out seeds, beats it by 2.1\% to 7.6\% in eight of nine run-scenario pairs at twice the nominal load, with an AI-heavy mix and on an unseen six-edge topology, is worse in 16 of 33 pairs by up to 9.5\%, and cuts cost in a compound-stress scenario by 10.9\% and 10.1\% in two of three runs. A post-hoc ablation shows that one term the learned weights point to suffices to recover that compound-stress gain: adding a microservice backlog penalty to the heuristic by hand cuts cost there by 10.7\%, and by 9.5\% on 20 fresh seeds, while microservice misses fall from 2.31\% to 0.17\% and no other scenario gets more than 1.5\% worse.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Edge computing, computation offloading, priority queueing, evolution strategies, reinforcement learning, task scheduling, microservices.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:intro}
+
+At twice its nominal load, our simulated cloud-edge network watches a myopic oracle dispatcher miss 80.18\% of microservice deadlines. A static rule that sends every microservice to an edge server and every AI task to the cloud misses none of them. The oracle has full information: it reads every queue and predicts the completion time of the arriving task on each candidate node before it decides. Its prediction is the problem. The prediction treats each node as a first-in, first-out (FIFO) list of committed work, but the nodes run a non-preemptive priority discipline in which a waiting microservice overtakes every waiting AI task. Under that load the FIFO projection is off by 2,474 ms, on average, for tasks whose deadlines lie between 30 and 90 ms.
+
+The same projection was the reward of the tabular Q-learning agent and the deep Q-network that the first version of this project trained, so both agents learned to imitate a model that is wrong exactly when load is high. And at nominal load both beat round-robin and random placement by a wide margin (0.181 against 3.200 in mean cost), which helps explain why the error went unnoticed. A wrong cost model does not announce itself when the baselines are weak.
+
+Deep reinforcement learning (DRL) has become a default tool for offloading decisions, and surveys now catalogue whole families of value-based, policy-gradient and meta-learning designs \cite{hortelano2023survey,bouafia2026comparative,luong2019drl}. A learned dispatcher is only as convincing as the comparison that justifies it. So how much of the gap between a learned dispatcher and a hand-written one survives once the cost model is exact and the hand-written rule is the best we can design? We study that question in a two-class system, with latency-critical microservices and compute-heavy AI tasks served by heterogeneous edge servers and a remote cloud. Our answer depends on the operating regime, and we report it per scenario rather than as one average.
+
+At nominal load, a correctly specified heuristic sits within 0.04 percentage points of a zero-queueing lower bound on the miss rate, and learning has little to add. Under compound stress a rule optimized end to end by evolution strategies (ES) cuts the realized cost by about 10\% in two of three training runs, and a post-hoc ablation shows that one hand-written term read off its weights recovers nearly all of that gain. Five contributions follow.
+\begin{enumerate}
+\item An exact replay of non-preemptive priority list scheduling that predicts the start time of a new task on any node in $O(k\log c)$ time, for $k$ tasks served before it on $c$ cores. It reduces microservice wait-prediction error from 179 to 2,474 ms down to 0.17 to 0.82 ms, and it matches a full reference replay on more than 20,000 recorded states.
+\item We show that the oracle's collapse has two separable causes, cost-model error and myopia.
+\item \REFT, a core-reservation variant of earliest-finish-time dispatch tuned only on training scenarios, offered as the baseline a learned offloader should be asked to beat.
+\item An evaluation fixed before the learned rule was designed (11 scenarios, disjoint seed ranges, seed-paired bootstrap intervals with a 1\% equivalence band) showing that an ES-trained linear rule helps mainly under compound stress, reported together with two failed learning methods and their numbers.
+\item One backlog term, found by reading the learned weights and tuned on training scenarios only. Written into the heuristic by hand, it recovers the compound-stress gain, including on 20 fresh seeds.
+\end{enumerate}
+
+Section~\ref{sec:related} reviews related work, Sections~\ref{sec:arch} and~\ref{sec:model} give the architecture and the model, Section~\ref{sec:method} the methods, Section~\ref{sec:env} the environment, and Sections~\ref{sec:results} and~\ref{sec:discussion} the results and their discussion.
+
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Deep Reinforcement Learning for Offloading}
+Huang et al.\ \cite{huang2020droo} train a deep network to make binary offloading decisions in wireless-powered mobile edge computing. Min et al.\ \cite{min2019learning} apply reinforcement learning to offloading for energy-harvesting IoT devices, and Chen et al.\ \cite{chen2019virtual} apply deep reinforcement learning to offloading in virtualized edge systems. Tang and Wong \cite{tang2022drl} propose a model-free distributed DRL algorithm with which each device decides whether and where to offload when the load at the edge nodes is not known in advance. Wang et al.\ \cite{wang2021meta} use meta reinforcement learning so that an offloading policy adapts quickly to a new environment. Each of these works learns from the delay or energy its environment reports. None of them, as far as we can tell, checks whether the queueing discipline assumed by the reward matches the one the servers actually run, which is the failure we document in Section~\ref{sec:results}.
+
+\subsection{Cloud-Edge-End and Microservice Placement}
+The 2023 to 2026 literature extends DRL to richer settings. Sharma et al.\ \cite{sharma2024metaq} combine first-order meta-learning with deep Q-learning for multi-task offloading in edge-cloud systems. Goudarzi et al.\ \cite{goudarzi2023xddrl} distribute DRL training for application placement in edge and fog environments. Fan \cite{fan2024hybrid} applies hybrid DRL to device-to-device-assisted cloud-edge-device offloading, while Wu et al.\ \cite{wu2024multilayer} use a multilayer DRL design for cloud-edge-end offloading in vehicular networks. Dependencies between tasks are the focus of Tang et al.\ \cite{tang2023collab}. Microservices get their own line of work: Wang et al.\ \cite{wang2024dependency} address dependency-aware microservice deployment with a network representation, and an earlier study \cite{wang2021microservice} coordinates microservices across edge clouds as users move between them, learning online with an MDP formulation. Closest to our two-class setting, Ghafari and Mansouri \cite{ghafari2025deadline} schedule IoT tasks in fog-cloud systems with reinforcement learning that is both deadline-aware and priority-driven. These papers ask how far DRL extends to richer settings; whether a learned dispatcher beats the strongest hand-written rule that uses the same state is a question they leave open.
+
+\subsection{Learned and Heuristic Schedulers}
+DeepRM \cite{mao2016deeprm} showed that a policy-gradient agent can pack multi-resource jobs, and Decima \cite{mao2019decima} learned job-graph scheduling for data-processing clusters with graph neural networks. On the heuristic side, HEFT \cite{topcuoglu2002heft} assigns tasks to processors by earliest finish time, a rule that \REFT\ inherits. HEFT assumes a task graph known in advance. Neither learned system models per-request deadlines or a non-preemptive priority queue inside each server.
+
+\subsection{Analytical Offloading and Energy Models}
+Game-theoretic \cite{chen2016efficient} and energy-optimal analytical \cite{zhang2013energy} formulations give offloading decisions with provable properties. Our energy term uses the same dynamic CPU power model as the latter. Surveys \cite{mao2017survey,mach2017mec,shi2016edge} cover the architectures and the communication side of edge computing in depth, including the delay and energy models that most offloading studies start from. These analytical models are valuable precisely because they are tractable. That tractability has a price. Both cited formulations optimize against explicit models of the channel (a stochastic one, in the case of \cite{zhang2013energy}) and of computation, and neither represents waiting inside a shared multi-core server.
+
+\subsection{Priority Queueing, Reservation and Tail Latency}
+Cobham \cite{cobham1954priority} derived the mean waits of a non-preemptive priority queue, and the Pollaczek--Khinchine formula gives the mean FIFO wait of an M/G/1 queue \cite{kleinrock1975queueing,harchol2013performance}. Cellular networks have long reserved guard channels for handoff calls so that new calls cannot starve them \cite{hong1986guard}. Our core reservation applies the same idea to microservices competing with AI work. The analogy is close but not exact, since a guard channel blocks a call while a reserved core only delays an AI task's placement until it goes to the cloud instead. Microservice-heavy deployments are judged by tail latency \cite{dean2013tail,gan2019deathstar}, which is why we report the 99th-percentile microservice latency next to mean cost. A slow request in a microservice chain delays everything downstream of it, so a mean that looks healthy can hide a tail that violates service levels. The closed forms give stationary means for one server, not per-decision predictions for a multi-core node with committed but unstarted work. We found no prior use of core reservation to protect microservices from head-of-line blocking at edge servers, though the guard-channel analogy is old.
+
+\subsection{Evolution Strategies and Simple Policies}
+Natural evolution strategies \cite{wierstra2014nes} and CMA-ES \cite{hansen2001cma} search policy parameters with population-based gradient estimates. Mania et al.\ \cite{mania2018ars} found that random search over static linear policies matches far more complex agents on standard continuous-control benchmarks. We borrow the antithetic sampling and rank shaping used in this family and the Adam update rule \cite{kingma2015adam}. These studies use continuous-control benchmarks. Discrete dispatching, where each decision delays other tasks, is not among them.
+
+\subsection{Simulators and Evaluation Practice}
+EdgeCloudSim \cite{sonmez2018edgecloudsim}, iFogSim \cite{gupta2017ifogsim} and iFogSim2 \cite{mahmud2022ifogsim2} are the common simulators for edge and fog research, with iFogSim2 adding mobility, clustering and microservice management. For learned policies, Henderson et al.\ \cite{henderson2018matters} showed how seeds and implementation details move reported results. Agarwal et al.\ \cite{agarwal2021precipice} argue that few-run comparisons need interval estimates rather than point scores, and Patterson et al.\ \cite{patterson2024empirical} set out how to design and report reinforcement-learning experiments, including hypothesis tests and the handling of hyperparameters. Our intervals use the bootstrap \cite{efron1993bootstrap}. Seed-paired designs, in which every policy faces the same arrival sequence, shrink the variance of a comparison considerably and are cheap in simulation. Still, the evaluation advice above targets benchmark suites, not systems with a strong domain heuristic. We did not find a published check of these simulators against closed-form priority-queue results, so we report one for ours.
+
+\section{System Architecture}
+\label{sec:arch}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig_architecture.png}
+\caption{System architecture. Each arriving task is dispatched once, at arrival, to an edge server or the cloud. The dispatcher reads the committed state of every node and queries the priority-aware predictor; the policy picks the node. Nodes serve tasks through a non-preemptive priority queue. Evolution-strategy training runs offline on randomized training scenarios only.}
+\label{fig:arch}
+\end{figure*}
+
+Fig.~\ref{fig:arch} shows the system. One device-side workload produces two task classes. A dispatcher makes one irrevocable placement decision per arriving task and sends it to one of the offload targets: two edge servers and one cloud in the default topology, and between two and six edges in the others. Local execution is excluded. The question we study is placement among remote nodes, not the local-versus-remote decision.
+
+Table~\ref{tab:params} lists the node and workload parameters. The edge servers sit 5 and 6 ms away behind 100 and 80 Mbps uplinks. The cloud is far faster, with 16 cores at 16 GHz, but it is 40 ms away behind a 50 Mbps link. An AI task with the mean payload of 12.5 Mb therefore spends 250 ms uploading to the cloud plus 40 ms of propagation, and its mean 5 Gcycles take 312.5 ms of cloud processing. With deadlines drawn from 400 to 1,000 ms, roughly a third of AI tasks miss even with no queueing at all (Section~\ref{sec:results}). Section~\ref{sec:model} makes this floor precise. No dispatcher can push the AI miss rate below it, so improvements must come from how late the missed tasks are and from protecting microservices.
+
+Each node is a pool of identical cores fronted by one non-preemptive priority queue, implemented as a SimPy \texttt{PriorityResource}. Microservices carry priority 0 and AI tasks priority 1. When a core frees, it takes the oldest waiting microservice if any has arrived, and otherwise the oldest waiting AI task. A running task is never interrupted.
+
+\begin{table}[!t]
+\centering
+\caption{Simulation Parameters (Default Topology)}
+\label{tab:params}
+\footnotesize
+\begin{tabular}{lrrr}
+\toprule
+Node & Cores $\times$ GHz & Uplink (Mbps) & Prop. (ms) \\
+\midrule
+edge\_1 & $4\times4.0$ & 100 & 5 \\
+edge\_2 & $4\times3.5$ & 80 & 6 \\
+cloud & $16\times16.0$ & 50 & 40 \\
+\midrule
+Task class & Data (Mb) & Cycles (G) & Deadline (ms) \\
+\midrule
+Microservice & U[0.05, 0.5] & U[0.004, 0.02] & U[30, 90] \\
+AI task & U[5, 20] & U[2, 8] & U[400, 1000] \\
+\midrule
+\multicolumn{4}{l}{Arrival rates: $\lambda_\mu=0.5$ ms$^{-1}$, $\lambda_a=0.035$ ms$^{-1}$ (Poisson)} \\
+\multicolumn{4}{l}{Cost weights $(\gamma_T,\gamma_E)$: microservice $(0.85, 0.15)$, AI $(0.35, 0.65)$} \\
+\multicolumn{4}{l}{$L_{\mathrm{norm}}=200$ ms, $E_{\mathrm{norm}}=500$ mJ, miss penalty $M=2$} \\
+\multicolumn{4}{l}{$\kappa$: edge $2\times10^{-11}$, cloud $10^{-11}$; $P^{tx}$: edge 0.6 W, cloud 0.8 W} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The dispatcher keeps, for every node, the end times of running tasks and two arrival-sorted lists of tasks that are committed to the node but not yet started, one per class. A task enters these lists the moment it is dispatched, while it is still uploading. We commit at decision time rather than at queue entry for a concrete reason. If commitments became visible only when an upload finished, every decision made inside one upload window would see the same idle node and pile onto it. Microservice uploads to an edge take only a few milliseconds, but a mean AI upload to edge\_1 takes 125 ms, long enough for dozens of decisions at 0.535 arrivals per millisecond. Committing early removes that blind spot without changing how tasks are actually served.
+
+Disruptions enter in two ways. A node failure is modeled as phantom requests at the highest priority that seize cores for a window, so real tasks see fewer cores and nothing is evicted. A degraded link multiplies a node's bandwidth by a factor and adds propagation delay for transmissions that start inside the window. After the arrival horizon the simulator keeps running for a drain period, and any task still unfinished at the end is counted as a miss.
+
+\section{Mathematical Model}
+\label{sec:model}
+
+\subsection{Tasks and Arrivals}
+Task $i$ has class $k_i\in\{\mu,a\}$ (microservice or AI), payload $D_i$ in Mb, work $C_i$ in Gcycles, relative deadline $\delta_i$ in ms and arrival time $t_i$. Payload, work and deadline are drawn independently and uniformly from the ranges in Table~\ref{tab:params}, and arrivals of each class form a Poisson process with rate $\lambda_k$.
+
+Bursty scenarios use a two-state Markov-modulated Poisson process (MMPP-2) \cite{fischer1993mmpp}. One modulating chain drives both classes, so bursts are correlated across them as real traffic spikes tend to be. The chain alternates between a normal state with rate $\lambda_k$ and a burst state with rate $3\lambda_k$, with exponential sojourns of mean 4,500 and 500 ms, so the burst state is occupied 10\% of the time. We sample the process by thinning \cite{lewis1979thinning}: candidates arrive at the peak rate $3\lambda_k$ and each is kept with probability $\lambda_k(t)/(3\lambda_k)$. Thinning is exact for any piecewise-constant rate. When bursts are off, the generator consumes random numbers in the same order as the original code, which is what keeps legacy results reproducible bit for bit.
+
+\subsection{Delay and Energy}
+Node $n$ has clock $f_n$ (GHz), $c_n$ cores, uplink bandwidth $B_n$ (Mbps), propagation delay $d_n$ (ms), capacitance constant $\kappa_n$ and transmit power $P_n$ (W). Placing task $i$ on node $n$ costs
+\begin{align}
+T^{tx}_{i,n} &= 1000\,\frac{D_i}{B_n} + d_n, \label{eq:ttx}\\
+T^{p}_{i,n} &= 1000\,\frac{C_i}{f_n}, \label{eq:tproc}\\
+E_{i,n} &= 10^{9}\,\kappa_n f_n^{2} C_i + P_n\,T^{tx}_{i,n}, \label{eq:energy}
+\end{align}
+with times in ms and energy in mJ. The first term of \eqref{eq:energy} is the dynamic CPU energy $\kappa f^{2}C$ used in \cite{zhang2013energy}, and our factor $10^{9}$ rescales $\kappa_n$ so that processing energy lands in the millijoule range, which makes $\kappa_n$ a model constant rather than a measured silicon parameter. Degraded links replace $B_n$ by $\beta B_n$ and $d_n$ by $d_n+\Delta d$.
+
+The realized latency is
+\begin{equation}
+L_i = T^{tx}_{i,n} + W_i + T^{p}_{i,n}, \label{eq:latency}
+\end{equation}
+where $W_i$ is the wait between arrival at the node and the grant of a core. When a core of node $n$ frees at time $\tau$, it is granted to
+\begin{equation}
+j^\star = \arg\min_{j\in\mathcal{Q}_n(\tau)} \big(p_j,\; t_j + T^{tx}_{j,n},\; s_j\big), \label{eq:grant}
+\end{equation}
+the lexicographic minimum of priority $p_j$, arrival at the node and request sequence number $s_j$ over the set $\mathcal{Q}_n(\tau)$ of tasks waiting there, which is the discipline the predictor of Section~\ref{sec:method} replays.
+
+\subsection{Load, Capacity and the Head-of-Line Effect}
+A few averages explain most of the results before any experiment runs. Microservices arrive at 500 per second with 0.012 Gcycles each on average, 6 Gcycles/s against the 30 Gcycles/s of the two edges combined, a utilization near 0.20. AI tasks bring $35\times5=175$ Gcycles/s. Sent entirely to the cloud, they load its 256 Gcycles/s to $\rho\approx0.68$ at nominal rates and to $\rho\approx1.37$ at twice the nominal rates, which makes S03 a genuine overload. The edges cannot absorb that excess cheaply.
+
+A mean AI task occupies an edge\_1 core for 1,250 ms and an edge\_2 core for about 1,430 ms. A microservice that arrives behind it on a fully occupied edge must wait for some core to free, and its deadline is 30 to 90 ms. That asymmetry is the head-of-line effect. Priority alone leaves it in place, because the discipline is non-preemptive: a microservice outranks a waiting AI task but not a running one. An edge whose four cores all hold AI tasks is closed to microservices for hundreds of milliseconds. The latency of a microservice placed with no queueing on edge\_1 is about $2.75+5+3=10.75$ ms on average. Its slack is large until the moment every core is taken. The core reservation of Section~\ref{sec:method} is a direct response to this effect.
+
+\subsection{Cost and Objective}
+Each class carries weights $\gamma_T+\gamma_E=1$. A finished task pays
+\begin{equation}
+J_i = \gamma_T\frac{L_i}{L_{\mathrm{norm}}} + \gamma_E\frac{E_{i,n}}{E_{\mathrm{norm}}} + M\,\mathbf{1}[L_i>\delta_i]. \label{eq:cost}
+\end{equation}
+A task still unfinished when the run ends at $\tau_{\mathrm{end}}$ pays
+\begin{equation}
+\tilde J_i = M + \gamma_T\,\frac{\tau_{\mathrm{end}}-t_i}{L_{\mathrm{norm}}}, \label{eq:unfinished}
+\end{equation}
+the miss penalty plus the latency term at its censored latency, and no energy, since the work never ran. Because $\tau_{\mathrm{end}}-t_i$ is a lower bound on the true latency, the latency and miss terms of \eqref{eq:unfinished} are never smaller than those of a task finished by $\tau_{\mathrm{end}}$; only the unspent energy differs. The evaluation objective of a run with arrived-task set $\mathcal{A}$ is the mean realized cost per arrived task,
+\begin{equation}
+\bar J = \frac{1}{|\mathcal{A}|}\sum_{i\in\mathcal{A}}\Big(\mathbf{1}[i\ \mathrm{done}]\,J_i + \mathbf{1}[i\ \mathrm{not\ done}]\,\tilde J_i\Big). \label{eq:objective}
+\end{equation}
+The dispatching problem is to choose a non-anticipating policy $\pi$ that maps the arriving task and the committed node states to a node and minimizes $\mathbb{E}[\bar J]$ over the arrival process. Miss rates use the same denominator $|\mathcal{A}|$. An earlier version of \eqref{eq:unfinished} charged only $M$; Section~\ref{sec:objfix} explains the change and which numbers it affects.
+
+A drain period of 5,000 ms, longer than the largest deadline of 1,000 ms, makes the miss count exact. Any task unfinished 5 s after arrivals stop has provably missed.
+
+\subsection{Lower Bound and Closed Forms}
+The zero-queueing bound gives each task its fastest node and no wait,
+\begin{equation}
+L_i^{\mathrm{LB}} = \min_n \big(T^{tx}_{i,n} + T^{p}_{i,n}\big), \label{eq:lb}
+\end{equation}
+and counts a miss whenever $L_i^{\mathrm{LB}}>\delta_i$. For a mean AI task the cloud gives $290+312.5=602.5$ ms and edge\_1 gives $130+1{,}250=1{,}380$ ms, so the bound almost always picks the cloud. Microservices never miss under it. The bound ignores capacity entirely. It is therefore loose under overload, and we use it only as a floor.
+
+For a single server with Poisson arrivals at rate $\lambda$ and service time $S$, the Pollaczek--Khinchine mean FIFO wait is \cite{kleinrock1975queueing}
+\begin{equation}
+W_{\mathrm{FIFO}} = \frac{\lambda\,\mathbb{E}[S^2]}{2(1-\rho)}, \qquad \rho=\lambda\,\mathbb{E}[S]. \label{eq:pk}
+\end{equation}
+With two non-preemptive priority classes, Cobham's result \cite{cobham1954priority} gives
+\begin{equation}
+\begin{split}
+W_1 &= \frac{W_0}{1-\rho_1},\qquad W_0=\sum_{k}\frac{\lambda_k\mathbb{E}[S_k^2]}{2},\\
+W_2 &= \frac{W_0}{(1-\rho_1)(1-\rho_1-\rho_2)}.
+\end{split}
+\label{eq:cobham}
+\end{equation}
+We use \eqref{eq:pk} and \eqref{eq:cobham} only to test the simulator. They are stationary single-server means. They cannot answer a per-decision question on a four-core node with committed work, which is the question Section~\ref{sec:method} has to answer.
+
+\section{Proposed Methodology}
+\label{sec:method}
+
+\subsection{The Legacy FIFO Projection}
+The original dispatcher kept, for each node, a list $F_1,\dots,F_{c_n}$ of projected core-free times. It predicted the start of task $i$ as
+\begin{equation}
+\hat s_i = \max\big(t_i+T^{tx}_{i,n},\ \min_j F_j\big), \label{eq:fifo}
+\end{equation}
+and on commitment set $F_{j^\star}\leftarrow \hat s_i+T^{p}_{i,n}$ for the earliest core. The projection treats committed work as a single FIFO line. Consider a four-core edge with four AI tasks running and four more waiting. The projection has already stacked each waiting AI task onto a core, so it predicts that a new microservice starts only when one of those stacked tasks finishes, about one AI service time (1,250 ms on edge\_1) after the first core frees. In reality the microservice overtakes all four waiting AI tasks and takes the first core that frees. The error runs in both directions. AI tasks are predicted to start earlier than they will, because the projection does not know that later microservices will cut in front of them.
+
+\subsection{Priority-Aware Replay Predictor}
+A placement decision needs the start time that a new task would get on each candidate node. Algorithm~\ref{alg:replay} computes it exactly, given everything committed so far, by replaying \eqref{eq:grant} forward from the present.
+
+\begin{algorithm}[!t]
+\caption{Priority-aware start-time replay}
+\label{alg:replay}
+\begin{algorithmic}[1]
+\Require node $n$ at time $t$; running end times $R$; pending lists $P_\mu, P_a$ sorted by arrival; new task with arrival $\alpha$ and class $q$; horizon $h$
+\State $F \gets$ min-heap of $\max(0, c_n-|R|)$ copies of $t$, plus $R$
+\State insert the new task into $P_q$ after every task with arrival $\le\alpha$
+\State $i_\mu \gets 0$, $i_a \gets 0$
+\Loop
+  \State $\tau \gets \mathrm{pop}(F)$
+  \If{$\tau > h$} \Return $\tau$ \Comment{true start exceeds horizon}
+  \EndIf
+  \If{head of $P_\mu$ has arrived by $\tau$} $c\gets\mu$
+  \ElsIf{head of $P_a$ has arrived by $\tau$} $c\gets a$
+  \Else\ $c\gets$ class whose head arrives first; $\tau\gets$ that arrival
+  \EndIf
+  \If{head of $P_c$ is the new task} \Return $\tau$
+  \EndIf
+  \State push $\tau + T^{p}(\text{head of }P_c)$ onto $F$; advance $i_c$
+\EndLoop
+\end{algorithmic}
+\end{algorithm}
+
+Two observations make the replay cheap. Within a class, service is FIFO by arrival, so the next task a free core takes is always the head of the microservice list if it has arrived and otherwise the head of the AI list; two pointers replace a priority queue over all pending work. Core free times also leave the heap in non-decreasing order. Once the replay clock passes a horizon $h$, the true start is known to exceed it, and the replay can stop. The learned rule clips its latency feature at 5 times the deadline and calls the replay with $h$ equal to 6 times the deadline, so the cutoff never changes a feature value. The cost is $O(k\log c)$ for the $k$ tasks served before the new one, against $O(m\log m)$ for a full sort-and-replay over all $m$ pending tasks. A unit test runs both versions on 20,160 states recorded from real episodes (it requires at least 15,000) and requires agreement to within $10^{-9}$ ms.
+
+The replay is exact with respect to committed work. A residual error remains: tasks dispatched after the decision can still overtake the new task. For a microservice, only other microservices with shorter uploads can do this, so its prediction is close to exact, but for an AI task any later microservice outranks it and its predicted start is a lower bound.
+
+\subsection{\REFT}
+\REFT\ is the strongest rule we could write with the same information. Let $\hat L_{i,n}$ be the predicted latency (upload plus predicted wait plus processing) and $\hat J_{i,n}$ the predicted cost from \eqref{eq:cost} without the miss term. Microservices go to $\arg\min_n \hat L_{i,n}$, the earliest predicted finish. An AI task goes to the cloud unless some edge $n$ satisfies both
+\begin{equation}
+c^{\mathrm{av}}_n - \big(r^{a}_n + q^{a}_n + 1\big) \ge R \quad\text{and}\quad \hat L_{i,n} \le m\,\delta_i, \label{eq:reft}
+\end{equation}
+where $c^{\mathrm{av}}_n$ is the number of cores not lost to failure and $r^{a}_n$ and $q^{a}_n$ count running and pending AI tasks. Among the cloud and the edges that pass \eqref{eq:reft}, the option with the lowest $\hat J_{i,n}$ wins, and a cloud placement predicted to miss loses to any feasible edge. The first condition keeps at least $R$ cores of each edge free of AI work, which is exactly the protection the head-of-line analysis above calls for. The second admits an AI task to an edge only with a safety margin $m$ on its deadline.
+
+We tuned $R\in\{0,1,2,3\}$ and $m\in\{0.7,0.85,1.0\}$ on 16 training scenarios drawn from the generator described below, never on the evaluation suite; the best setting, $R=3$ and $m=0.85$, scored 0.4341 and the runner-up ($R=1$, $m=0.7$) scored 0.4361. The surface is flat, and a 0.46\% spread between the two best of 12 settings suggests that the heuristic is insensitive to precise tuning.
+
+\subsection{Learned Linear Rule}
+The learned policy keeps the structure of \REFT\ but lets the data choose the weights. Every candidate node $n$ gets a score
+\begin{equation}
+\mathrm{score}(i,n) = \mathbf{w}_{k_i}^{\top}\boldsymbol{\phi}(i,n), \qquad n^\star=\arg\min_n \mathrm{score}(i,n), \label{eq:rule}
+\end{equation}
+with one weight vector per class and ten features computed from live state (Table~\ref{tab:weights}). Two features describe the predicted latency-to-deadline ratio (clipped at 5) and its excess over 1. The others are an indicator that $n$ is an edge with ratio above 0.85, normalized predicted energy, a cloud indicator, pending microservices and AI occupancy per available core after placement, indicators that placement leaves fewer than one or fewer than three AI-free cores on an edge, and the fraction of cores lost to failure. All features are topology-agnostic, so one rule runs on any number of edges.
+
+The initial weights reproduce \REFT\ approximately, with weight 10 on the three edge indicators for AI tasks and an earliest-finish score for microservices. On the validation set the initial rule scored 0.4002 against 0.3876 for \REFT\ itself. A linear score with indicator penalties cannot express the lexicographic choice in \eqref{eq:reft} exactly.
+
+We optimize $\boldsymbol\theta=(\mathbf w_\mu,\mathbf w_a)\in\mathbb R^{20}$ with evolution strategies. Each generation draws $N=8$ Gaussian directions $\boldsymbol\epsilon_j$ and evaluates the antithetic pair $\boldsymbol\theta\pm\sigma\boldsymbol\epsilon_j$ with $\sigma=0.15$ on the same six training scenarios, so that every member of the population faces common random numbers. The 16 mean objectives are converted to centered ranks $u\in[-0.5,0.5]$, and the gradient estimate
+\begin{equation}
+\hat{\mathbf g} = \frac{1}{2N\sigma}\sum_{j=1}^{N}\big(u_j^{+}-u_j^{-}\big)\,\boldsymbol\epsilon_j \label{eq:esgrad}
+\end{equation}
+drives an Adam step \cite{kingma2015adam} with learning rate 0.08 and moment decays 0.9 and 0.999. Rank shaping makes the update insensitive to the scale of the objective. That matters here: the same heuristic scores 0.181 in S01 and 1.935 in S08, so without shaping a few overloaded training scenarios would dominate every gradient.
+
+Training scenarios are sampled fresh each generation. The generator draws a load multiplier from U[0.5, 2.2], scaled by the square root of half the edge count so that larger topologies are not trivially underloaded, together with two to five edges of 2, 4 or 6 cores, clocks from U[2.5, 4.5] GHz, bandwidths from U[60, 120] Mbps and propagation delays from U[3, 8] ms. Half the time the cloud keeps its default parameters; otherwise its clock, core count, bandwidth and delay are redrawn. Bursts appear with probability 0.3, a 1.5 to 3$\times$ AI-rate increase with probability 0.3, edge failures with probability 0.35 and cloud-link degradation with probability 0.2. Each training episode lasts 8 s of arrivals plus a 2 s drain. Every five generations the current weights are scored on 12 fixed validation scenarios from the same generator (seeds 20,000 and up), and the best-scoring checkpoint is kept. We ran three independent runs of 20 generations each, which is 1,920 training episodes per run.
+
+\subsection{A Value-Based Alternative}
+Before ES we tried approximate policy iteration on decomposed afterstate values \cite{sutton2018rl}. A shared network with two hidden layers of 64 units over 27 node features estimates the discounted future cost that will be charged to each node. The agent places a task where the estimated value increase is smallest, and so accounts for the delay the task imposes on others at that node; transitions span at least 100 ms so that a cost propagates in a few bootstrap steps rather than hundreds. The agent starts from \REFT\ and deviates only when the learned advantage exceeds a margin chosen on validation data, and it failed (Section~\ref{sec:discussion}).
+
+\section{Simulation Environment}
+\label{sec:env}
+
+\subsection{Implementation}
+The simulator is written in Python 3.13.4 on SimPy 4.1.2. NumPy 2.5.5 runs the learned policies and Matplotlib 3.11.2 draws the figures. All experiments ran on one laptop with an Intel Core i5-1235U (12 hardware threads) and 16 GB of RAM under Windows 11. The 3,080 evaluation runs took 895 s on 10 worker processes. ES runs 0 and 1 took 970 and 748 s. The log of run 2 reports 127,768 s because the machine was suspended for about a day and a half mid-run (the computation itself was unaffected, since the run simply resumed). A reproduction quirk: the repository tracks compiled \texttt{\_\_pycache\_\_} files, so every script runs with \texttt{PYTHONDONTWRITEBYTECODE=1} to keep the working tree clean.
+
+Dispatch cost is visible in the wall-clock time per simulated task. Over all evaluation runs, the median is 96 \textmu s for the type-aware rule, 193 \textmu s for \REFT\ and 233 \textmu s for ES run 1, including the simulation itself. These are pure-Python figures from processes that shared one laptop, so they bound the cost of a decision loosely rather than measure it. Speed shaped the design more than once. The two-pointer replay, its horizon cutoff and constant-time feature counters all exist because the first afterstate training episodes were too slow to iterate on.
+
+\subsection{Validation of the Simulator}
+Three checks run as unit tests, 16 tests in total, all passing. The first requires the extended engine to reproduce results of the original code bit for bit. Six golden per-task fingerprints captured from the original commit cover four legacy policies (round-robin, the type-aware rule, the FIFO oracle and Q-learning) at 1$\times$ and 2$\times$ load, including a disruption case and online Q-learning training, so a change that alters one of those tasks' latencies in the ninth decimal fails the suite.
+
+\begin{table}[!t]
+\centering
+\caption{Simulator Versus Closed-Form Mean Waits (One Core, 300 s Horizon, 3 Seeds)}
+\label{tab:queueing}
+\footnotesize
+\input{tables/tab_queueing.tex}
+\end{table}
+
+Table~\ref{tab:queueing} reports the second check, measured mean waits on a single-core node with uniform service times against \eqref{eq:pk} and \eqref{eq:cobham}. Microservice service times are U[2, 6] ms and AI service times U[10, 30] ms. The FIFO check uses $\lambda=0.15$ ms$^{-1}$, and the priority check uses $\lambda_\mu=0.10$ and $\lambda_a=0.015$ ms$^{-1}$, with the first 20 s of each run discarded as warm-up. All three errors stay below 1\%. The test tolerances are 5\% for the FIFO and class-0 checks and 8\% for class 1, whose waits are longer and noisier. The third check, exact agreement between the fast predictor and the full replay, is described in Section~\ref{sec:method}.
+
+\subsection{Scenarios}
+Table~\ref{tab:scenarios} lists the evaluation suite. We wrote it before designing or training any of the learned policies in this paper, and no scenario was edited after results existed; the order is recorded by file timestamps in our repository rather than by an external registry. Failures and link degradations occupy the window from 8 to 13 s, and each run has 20 s of arrivals and a 5 s drain, which yields on average 10,636 arrivals per run in S01 and 21,316 at 2$\times$ load. Only the six-edge topology of S09 lies outside the training generator's support, which has at most five edges; S10 is a fixed instance never drawn in training, but its parameters fall inside the sampled ranges, and the generator's ranges of load, AI mix, bursts and failures also cover the other stress scenarios, so for those we test generalization across draws rather than to unseen conditions.
+
+\begin{table}[!t]
+\centering
+\caption{Evaluation Scenarios (Fixed Before the Learned Policies Were Designed)}
+\label{tab:scenarios}
+\footnotesize
+\begin{tabular}{lp{0.70\columnwidth}}
+\toprule
+ID & Definition \\
+\midrule
+S01 & Default topology and load \\
+S02 & Both arrival rates $\times1.5$ \\
+S03 & Both arrival rates $\times2$ (cloud AI load $\rho\approx1.37$) \\
+S04 & edge\_1 loses 3 of 4 cores in the window \\
+S05 & Both edges lose 3 of 4 cores in the window \\
+S06 & Cloud uplink at 25\% bandwidth, $+80$ ms, in the window \\
+S07 & MMPP-2 bursts ($\times3$, about 10\% of the time) \\
+S08 & AI arrival rate $\times2.5$, microservices unchanged \\
+S09 & Six-edge heterogeneous topology, outside the training support, at $\times2$ load \\
+S10 & Fixed topology with two 2-core edges (inside training ranges) \\
+S11 & $\times1.25$ load, MMPP-2 bursts and the S04 failure combined \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Seeds and Protocol}
+Evaluation uses seeds 1000 to 1019 for every policy and scenario, disjoint from the seeds used for legacy training (42 to 241), afterstate training (10,000 and up), ES training (50,000 and up), heuristic tuning (30,000 and up) and validation (20,000 and up). A seed fixes the arrival sequence, so two policies run with the same seed face identical tasks. All model, margin and checkpoint selection used validation or training data. The evaluation history is not perfectly clean. \REFT\ was tuned on training scenarios first and then run on the suite during development, together with the priority-aware oracle, before the learned rule's features were designed, so those features were chosen by an author who had already seen the heuristic's suite results. The weights, by contrast, were trained and selected without the suite. The full suite was then run twice, before and after the objective correction of Section~\ref{sec:objfix}. No policy changed between them. Two post-hoc additions appear in Section~\ref{sec:ablation}.
+
+For each scenario we form the seed-paired differences $\Delta_s=\bar J^{\pi}_s-\bar J^{\mathrm{ref}}_s$ against \REFT\ and compute a 95\% percentile bootstrap interval with 20,000 resamples \cite{efron1993bootstrap}. A policy wins (loses) only if the interval excludes zero and the mean difference is at least 1\% of the reference mean. Anything else is a tie. The band matters. Paired seeds make differences of a few tenths of a percent statistically detectable, and without the band such differences of no practical weight would fill the tallies.
+
+\subsection{Baselines}
+Besides \REFT\ and the three ES runs, we evaluate 10 other policies, all from the same code base. Round-robin and uniform random placement are the floor. Greedy-queue sends each task to the node with the fewest queued tasks. The type-aware rule sends AI tasks to the cloud and alternates microservices between edges, which is what an engineer without a queue model would likely write first. The FIFO oracle is the original myopic dispatcher: it minimizes the arriving task's own predicted cost under \eqref{eq:fifo}. The priority-aware oracle is identical except that it uses Algorithm~\ref{alg:replay}, which isolates the cost-model error from myopia; comparing the two oracles is the experiment of Section~\ref{sec:results}-B. The batch-window oracle multiplies the FIFO oracle's predicted cost by $1+4r$, where $r$ counts tasks committed to the node in the last 40 ms, to break up correlated pile-ups.
+
+The three legacy learners come unchanged from the original project. Tabular Q-learning \cite{watkins1992q} works over 128 discretized states ($\alpha=0.15$, discount 0.95, $\varepsilon$ annealed from 0.35 to 0.02 during training). The deep Q-network \cite{mnih2015dqn} has two hidden layers of 32 units, a 20,000-transition replay buffer, batch 32 and target sync every 200 steps. A gated controller switches from the type-aware rule to the Q-learning agent when queue lengths stay high, and hands control back after a quiet period. Both learning agents used the FIFO projection as their reward, and all three act over the fixed three-node action space of the original topology, so in S09 they never use the four extra edges.
+
+\subsection{Objective Correction}
+\label{sec:objfix}
+Our first full evaluation run used an objective that charged an unfinished task only the miss penalty $M$, which made a never-finished late task cheaper than one finished late. We found the defect after that run, replaced the charge with \eqref{eq:unfinished}, pinned the property with a unit test and reran the full evaluation. Every evaluation-suite number in Section~\ref{sec:results} uses the corrected objective, and miss rates were unaffected. Everything computed before the correction still uses the old one: the \REFT\ tuning scores, ES training and validation (Fig.~\ref{fig:learning}), and both learning ablations of Section~\ref{sec:discussion}. We have not recomputed the validation comparison under the corrected objective. The statement that no ES run beats \REFT\ on validation is therefore established only for the old objective. The flawed run is archived with the code, and the backlog ablation of Section~\ref{sec:ablation}, which came later, used the corrected objective throughout.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Cost-Model Accuracy}
+\begin{table}[!t]
+\centering
+\caption{Mean Absolute Error of Predicted Waits (3 Seeds)}
+\label{tab:predictor}
+\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\input{tables/tab_predictor.tex}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_predictor_accuracy.png}
+\caption{Wait-time prediction error of the legacy FIFO projection and the priority-aware replay (log scale).}
+\label{fig:predictor}
+\end{figure}
+
+Table~\ref{tab:predictor} and Fig.~\ref{fig:predictor} report the error of each model against the realized wait of every task, on the trajectories of greedy-queue at 1$\times$ and 1.5$\times$ load and of the FIFO oracle at 2$\times$. For microservices the FIFO projection is off by 179.31, 951.84 and 2,474.18 ms, and even the smallest of these is twice the longest deadline. The replay is off by 0.17, 0.73 and 0.82 ms and is exact for 94.9\%, 69.2\% and 62.7\% of microservices, the rest being the overtakes by later dispatches that Section~\ref{sec:method} predicts. Each row averages over 30,167 to 59,126 microservices. The error is larger at higher load, but each load level uses a different trajectory policy and only three seeds, so the trend is confounded with the policy. AI tasks gain less. The replay improves their error from 58.94 to 27.77 ms at 1$\times$ but only from 218.81 to 184.23 ms at 2$\times$, where it is exact for 28.3\% of AI tasks. Under heavy load, many microservices dispatched after an AI task still start before it. No dispatch-time predictor can know them.
+
+\subsection{Why the Myopic Oracle Collapses}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_mechanism.png}
+\caption{Microservice miss rate of the FIFO oracle, the priority-aware oracle, the type-aware rule and \REFT\ in the seven stress scenarios (mean over 20 seeds). In S01, S04 and S10 all four miss 0.00\%; in S05 \REFT\ misses 0.03\%.}
+\label{fig:mechanism}
+\end{figure}
+
+Fig.~\ref{fig:mechanism} separates the two causes. At 2$\times$ load the FIFO oracle misses 80.18\% of microservices. With the exact cost model and nothing else changed, the priority-aware oracle misses 23.62\%, and \REFT, which adds core reservation, misses 0.00\%. The same order holds in all seven stress scenarios in the figure. In S08 the three values are 83.28\%, 25.73\% and 0.00\%; in S06 they are 29.01\%, 17.33\% and 0.00\%; in S11, where \REFT\ also misses some, they are 48.30\%, 15.50\% and 2.31\%.
+
+The residual 23.62\% is myopia. A myopic oracle places a heavy AI task on whichever edge finishes it soonest, even when that task will then hold a core for over a second while microservices queue behind it. Its own predicted cost is low. The cost it imposes on others goes uncounted. At 2$\times$ load that choice comes up for about 70 AI tasks per second. Reservation counts the imposed cost, crudely, by refusing to let AI work fill the last cores of an edge. It is a blunt instrument, and Section~\ref{sec:results}-E shows where it is too blunt.
+
+\subsection{Overall Comparison}
+\begin{table*}[!t]
+\centering
+\caption{Mean Objective $\bar J$ per Scenario Over 20 Evaluation Seeds (Lower Is Better; Bold Marks the Best Unrounded Mean)}
+\label{tab:objective}
+\footnotesize
+\input{tables/tab_objective.tex}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.82\textwidth]{fig_heatmap_objective.png}
+\caption{Mean objective of 10 policies on all 11 scenarios (round-robin, random, greedy-queue and the gated controller are omitted; their values are far worse). Color shows the percentage by which a policy is worse than the best policy in its row, capped at 25\%; numbers are raw means.}
+\label{fig:heatmap}
+\end{figure*}
+
+Table~\ref{tab:objective} and Fig.~\ref{fig:heatmap} give the mean objective of every policy. \REFT\ has the lowest mean in five scenarios (S01, S02, S05, S06 and S07) and ES run 1 in three (S03, S08 and S11). The FIFO oracle edges out \REFT\ in S04 and S10, by 0.0002 and 0.0007 respectively, both inside the equivalence band, and the batch-window oracle is best in S09. Round-robin and random placement score between 3.200 and 4.789 everywhere, because they send AI tasks to edges and microservices to the cloud indiscriminately.
+
+The legacy learners collapse under overload and bursts. Tabular Q-learning ties \REFT\ at nominal load (0.181) and reaches 1.768 at 2$\times$; the deep Q-network reaches 4.633 there and 6.988 in S11. These are the policies trained on the FIFO projection. Q-learning holds up in S08 (1.979 against 1.935), and its S09 values equal its S03 values because it cannot see the extra edges. The type-aware rule is never best, and it stays within 4.0\% of \REFT\ everywhere except S09 ($+6.5\%$) and S11. It falls apart in S11 (0.861 against 0.419), where its fixed alternation keeps sending half of all microservices to an edge that has lost three of its four cores, and its microservice p99 latency reaches 980.5 ms.
+
+\subsection{Paired Comparison Against \REFT}
+\begin{table}[!t]
+\centering
+\caption{Seed-Paired Difference in $\bar J$ Versus \REFT\ (\%, Negative Is Better). W/T/L: Interval Excludes 0 and $|\text{effect}|\ge1\%$}
+\label{tab:paired}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{tables/tab_paired.tex}
+\end{table}
+
+Table~\ref{tab:paired} lists the paired differences. ES runs 1 and 2 each win four scenarios, tie two and lose five, while run 0 wins two, ties three and loses six. All three runs win S08 and S09, and runs 1 and 2 also win S03. In S11, runs 1 and 2 win by $-10.9\%$ and $-10.1\%$ and beat \REFT\ on 17 and 16 of the 20 seeds, while run 0 ties at $-1.9\%$, better on 11 seeds, with an interval that includes zero.
+
+The losses fall in the single-factor scenarios and range from $+1.1\%$ to $+3.8\%$, with one outlier. Run 1 is $+9.5\%$ worse in S05, where both edges lose three cores. Three training runs from the same initialization disagree this much on one scenario, which says the S05 behavior of the learned rule is poorly determined by the training distribution. Two edges fail together in about 12\% of training episodes. Failures occur with probability 0.35, and a third of them hit two edges. The remaining capacity is drawn at random, so the exact S05 condition is one point in a wide range.
+
+The batch-window oracle wins S09 by $-16.8\%$, more than any ES run, ties S03 and loses the other nine scenarios. It is $+49.8\%$ worse in S08 and $+117.8\%$ worse in S11.
+
+\subsection{What the Gains Are Made Of}
+\begin{table}[!t]
+\centering
+\caption{Miss Rates, Mean AI Latency, Microservice p99 Latency and the Zero-Queueing Lower Bound (LB) in the Scenarios Where ES Wins}
+\label{tab:miss}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\input{tables/tab_miss.tex}
+\end{table}
+
+Table~\ref{tab:miss} splits the objective into its parts. In S03, S08 and S09 the overall miss rate barely moves (6.27\% to 6.24\% in S03), so the cost falls because AI tasks that miss anyway miss by less. Mean AI latency drops from 3,732 to 3,575 ms in S03 and from 3,623 to 3,239 ms in S09, against deadlines of 400 to 1,000 ms. These gains reduce lateness.
+
+The learned rule pays for this with microservice slack. It also gives up the heuristic's zero-miss property for microservices. In S03, ES runs 0, 1 and 2 miss 0.020\%, 0.012\% and 0.023\% of microservices where \REFT\ misses none, which is two to five of roughly 20,000 microservices per run. The numbers are small, but zero microservice misses at twice the nominal load is the heuristic's headline property, and the learned rule gives it up. Its microservice p99 latency rises from 16.4 to 23.9 ms in S03, still below the shortest microservice deadline of 30 ms. Mean energy per task also rises slightly, from 18.81 to 19.20 mJ in S03.
+
+S11 is different. There the learned rule meets more deadlines, the only scenario where learning changes what fraction of tasks succeed: microservice misses fall from 2.31\% to 0.24\% and 0.29\%, and overall misses from 7.06\% to 5.12\% and 5.22\%. A diagnostic rerun of six evaluation seeds (1000 to 1005) locates the difference in time but only partly in mechanism. Of the 4,081 microservice misses under \REFT, 4,064 arrive inside the failure window and 2,642 are served on edge\_2, the edge that did not fail. ES run 1 misses 388 microservices on the same seeds, 284 of them on the cloud. Inside the window, \REFT\ still sends 8,961 microservices to the degraded edge\_1, against 3,172 for ES run 1, which sends more to edge\_2 (21,666 against 17,259) and to the cloud (3,199 against 1,817). Yet ES run 1 misses only 83 microservices on edge\_2, so volume alone leaves the edge\_2 difference unexplained, and AI placements on edge\_2 in the window are negligible under both policies (9 and 16). Section~\ref{sec:ablation} tests the backlog explanation directly, by adding the term to the heuristic by hand and rerunning the suite.
+
+The lower-bound column shows how much room is left. About 34\% of AI tasks miss even under the bound of \eqref{eq:lb}. The bound is 2.22\% in S03 and S09, far below the 6.17\% to 6.27\% that \REFT\ and the ES rules reach there. Nearly all of that gap is AI work. These policies miss 94\% to 96\% of AI tasks in S03 and S09 but almost no microservices. In S08 the bound is 5.10\% against 14.34\% for the best policy, but because it ignores capacity it is loose exactly where load is high.
+
+\subsection{Training Curves and Learned Weights}
+\label{sec:weights}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_learning_curves.png}
+\caption{Validation objective of the three ES runs every five generations, with \REFT\ on the same validation set (dashed). Validation used the pre-correction objective (Section~\ref{sec:objfix}).}
+\label{fig:learning}
+\end{figure}
+
+\begin{table}[!t]
+\centering
+\caption{Initial and Learned Weights ($\mu$: Microservice, $a$: AI Task)}
+\label{tab:weights}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{tables/tab_weights.tex}
+\end{table}
+
+Fig.~\ref{fig:learning} shows the validation objective during training, measured with the original objective. All three runs improve on their initialization (0.4002) and settle at 0.3918, 0.3912 and 0.3924, at generations 15, 10 and 5. None beats \REFT\ on its own validation set (0.3876).
+
+Table~\ref{tab:weights} lists the weights. Across runs, the weight on pending microservices per available core, for microservice placement, grows consistently from 0 to 0.35, 0.37 and 0.39. The cloud indicator for microservices also grows, to 0.18, 0.20 and 0.33. Every run thus learned to steer microservices away from nodes with a microservice backlog per available core, beyond what the predicted latency already says. That feature quadruples on an edge that drops from four cores to one, which fits the much smaller microservice flow the learned rule sends to the degraded edge in S11. The large AI indicator weights barely move, staying between 9.65 and 10.44. Several small weights flip sign between runs; the weight on capacity lost for microservices, for example, ends at $-0.51$, $0.72$ and $-0.19$. We read those as weakly identified rather than learned.
+
+\subsection{A Hand-Written Backlog Term (Post-Hoc Ablation)}
+\label{sec:ablation}
+The weights of Table~\ref{tab:weights} suggest a direct test. If the S11 gain comes from the backlog weight, a hand-written version of that one term should reproduce it with no learning at run time. We added the term to the microservice rule of \REFT\ and left its AI rule unchanged: each candidate node is scored by $\hat L_{i,n}/\delta_i + \beta\,(q^{\mu}_n+1)/c^{\mathrm{av}}_n$ instead of $\hat L_{i,n}$ alone, where $q^{\mu}_n$ counts pending microservices, so that $\beta=0$ recovers \REFT\ exactly. We designed this test after seeing every result above, which makes it post hoc. To limit the damage, $\beta$ was tuned only on training scenarios and the resulting rule was run on the evaluation suite once.
+
+We tuned $\beta\in\{0, 0.05, 0.1, 0.2, 0.4, 0.8\}$ on 32 training scenarios from the generator of Section~\ref{sec:method}, whose seeds include the 16 used to tune \REFT, and with the corrected objective. $\beta=0.1$ scored best, 0.62\% below $\beta=0$, with 0.05 tied and values of 0.4 and above worse than $\beta=0$. That value is roughly a quarter to a third of the backlog-to-latency weight ratio the ES runs learned, which lies between 0.28 and 0.37.
+
+\begin{table}[!t]
+\centering
+\caption{Post-Hoc Ablation: Seed-Paired Difference in $\bar J$ Versus \REFT\ (\%) for \REFT\ With a Hand-Written Backlog Term ($\beta=0.1$) and the Three ES Runs. Last Row: S11 on 20 Fresh Seeds (2000--2019)}
+\label{tab:ablation}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{tables/tab_ablation.tex}
+\end{table}
+
+Table~\ref{tab:ablation} compares the hand-written rule and the three ES runs against \REFT. In S11 it cuts cost by 10.7\%, between ES runs 1 and 2, and beats \REFT\ on 18 of the 20 evaluation seeds. Microservice misses fall from 2.31\% to 0.17\%. Overall misses fall from 7.06\% to 5.06\%, slightly lower than under ES runs 1 and 2. In the other ten scenarios it records no wins, seven ties and three losses of 1.5\%, 1.1\% and 1.1\% (S01, S04 and S06), while ES runs 1 and 2 lose five scenarios each, by up to 9.5\%. The S05 tie is a knife edge: the rule is $+1.0\%$ worse there, short of the band by 0.002 points, so the tally could as easily read 1/6/4.
+
+The hand-written term leaves the ES gains in S03, S08 and S09 untouched ($+0.1\%$, $+0.1\%$ and $+0.6\%$ against \REFT); those lateness gains come from other parts of the learned rule, alone or in combination with the backlog weight, and in those three scenarios the learned rule remains the better policy. The test shows sufficiency, not necessity: one hand-written term recovers the compound-stress gain but none of the overload gains, which remain unexplained.
+
+Routing in the failure window fits this reading. Rerunning the six diagnostic seeds of Section~\ref{sec:results}-E, the hand-written rule sends 5,574 microservices to the degraded edge\_1, between \REFT\ (8,961) and ES run 1 (3,172), and misses 355, close to ES run 1's 388. ES run 0 carries a backlog weight of 0.35 but sends 7,460 microservices to edge\_1 and misses 3,028. Its other weights appear to offset the backlog term, which matches its tie in S11. The weight alone, inside a full learned rule, does not guarantee the gain.
+
+Because the S11 result rests on three training runs and one set of 20 seeds, we also ran S11 on 20 fresh seeds (2000 to 2019) that no earlier part of this work had touched. Rerunning the six diagnostic seeds of Section~\ref{sec:results}-E would add nothing here, since the simulator is deterministic and replays the same tasks. On the fresh seeds the hand-written rule cuts cost by 9.5\% and beats \REFT\ on 14 of 20 seeds, and ES runs 1 and 2 cut it by 9.5\% and 9.2\% (14 and 13 seeds). ES run 0 ties again, at $-0.5\%$ with 9 seeds better, so its weaker S11 result belongs to that training run rather than to the evaluation seeds. Microservice misses fall from 1.95\% under \REFT\ to 0.20\% under the hand-written rule. The effect is a little smaller than on the evaluation seeds, and ES runs 1 and 2 shrink by a similar amount, which looks like ordinary variation between seed sets. Its direction and size hold. Learning put weight on a feature we had included in its feature set but never used in the heuristic, and once found, that feature works as a one-parameter hand-written rule.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{When Learning Helps}
+In calm conditions the heuristic leaves almost nothing on the table. In S01, \REFT\ misses 2.29\% of tasks against a zero-queueing bound of 2.25\%. It misses no microservices, and it misses 34.72\% of AI tasks where an idle network would still miss 34.10\%.
+
+Learning paid off where several stresses combine and the heuristic's hand-written structure stops fitting. The ablation of Section~\ref{sec:ablation} says what it found there. In S11, \REFT\ routes microservices by predicted finish time alone and keeps sending about a third of them to the edge that has lost three cores. A backlog-per-core term penalizes that edge four times more heavily once three of its cores fail, and adding the term by hand recovers the learned rule's S11 gain. The contribution of learning in S11 was to point at the term; at run time a one-parameter rule suffices. Part of the mechanism is still open. Misses fall most on the surviving edge, which receives more traffic, and we have not traced why. The ES gains in S03, S08 and S09 are a different matter, and the backlog term does not capture them.
+
+The conflict between validation and evaluation needs stating plainly. Not a contradiction. On 12 validation scenarios from the training generator, scored with the original objective, no ES run beats \REFT, while on the evaluation suite runs 1 and 2 win four scenarios each. The validation set averages over randomly drawn conditions, most of them calm, so the stress-specific gains in S03, S08, S09 and S11 are diluted there, and a practitioner who selected policies on that validation set alone would have rejected the learned rule. Which answer is right depends on which conditions a deployment expects.
+
+\subsection{What Did Not Work}
+The afterstate method of Section~\ref{sec:method} did not approach the heuristic it started from within our pilot budget. With multi-step transitions and a deviation margin tuned over $\{0, 0.01, 0.03, 0.1, 0.3\}$, its two seeds reached validation objectives of 1.045 and 1.354 after 30 training episodes, against 0.413 for \REFT\ on the same validation episodes. The best margin was the largest in the grid, which moves the agent toward the base heuristic by construction. A first version with single-step temporal-difference targets did worse after 20 episodes, at 1.889 and 2.229 against 0.690 for the priority-aware oracle on its validation set. We did not run the 150-episode schedule the training script allows, so a longer run might do better. Our diagnosis is precision. The decision rule compares two value estimates that differ by far less than their own error. Small regression errors therefore flip decisions, and a policy built on flipped decisions never improves. We suspect that a per-node value is the wrong object when the useful signal is a difference of a few hundredths between two candidate nodes.
+
+Starting ES from naive weights is the obvious control. With an earliest-finish score, a lateness penalty and no reservation features, it improved the validation objective from 0.584 to 0.540 in ten generations. That is still far from 0.388 for \REFT. Within our compute budget, ES could refine a good structure but not discover one. The heuristic initialization is therefore part of the method, and we disclose it as such.
+
+\subsection{Threats to Validity}
+The workload is synthetic. Uniform task distributions and Poisson or MMPP arrivals are standard modeling choices, but they are not traces, and real AI inference times are often bimodal or heavy-tailed. All results come from one simulator, and the queueing checks show that its engine is correct, not that its parameters describe a particular deployment.
+
+The energy constant is rescaled, as noted after \eqref{eq:energy}. Only the S09 topology lies outside the training support; S10 and the other stress scenarios fall inside the ranges of the training generator. The suite was fixed before the learned policies were designed, but that order is documented only by repository timestamps, and the heuristic baselines had been run on the suite before the learned rule's features were chosen. Training episodes are shorter (8 s plus a 2 s drain) than evaluation runs (20 s plus a 5 s drain). We applied no correction for multiple comparisons across the 11 scenarios and 13 compared policies, and percentile bootstrap intervals from 20 seeds are somewhat anti-conservative, so individual wins near the 1\% band should be read with caution. ES selected checkpoints on only 12 validation scenarios. The backlog ablation is post hoc: its $\beta$ was tuned on training scenarios and its S11 result held on fresh seeds, but the idea came from looking at evaluation results. Every predictor here also assumes exact knowledge of each task's size and cycle count at dispatch, which real systems only estimate.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+An exact priority-aware cost model and a core-reservation heuristic remove nearly all microservice misses that a FIFO-based oracle suffers, and at nominal load the heuristic sits within 0.04 percentage points of a zero-queueing bound. An evolution-strategy rule initialized from that heuristic lowers cost by 2.1\% to 7.6\% at twice the load, with an AI-heavy mix and on an unseen topology, and by about 10\% under compound stress in two of three runs, but it loses up to 9.5\% elsewhere. Value-based learning failed in our pilot. The compound-stress gain is recovered by one backlog term written into the heuristic by hand, and the next step is to test every rule here, hand-written or learned, with noisy rather than exact task sizes.
+
+\section*{Acknowledgment}
+The author used an AI assistant (Claude, Anthropic) to help write simulation and analysis code and to draft and edit parts of this manuscript. The author reviewed the code, reran the experiments, verified every reported number against the result files and every reference against its publisher record, and takes full responsibility for the content.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

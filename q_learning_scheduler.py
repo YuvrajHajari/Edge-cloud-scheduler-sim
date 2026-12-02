@@ -83,7 +83,7 @@ class QLearningScheduler(BaseScheduler):
     def _predicted_reward(self, task, nodes, action_idx):
         name = OFFLOAD_TARGETS[action_idx]
         node = nodes[name]
-        spec = node.spec
+        spec = node.effective_spec()
         now = task.arrival_time_ms
 
         tx_delay = task.transmission_delay_ms(spec)

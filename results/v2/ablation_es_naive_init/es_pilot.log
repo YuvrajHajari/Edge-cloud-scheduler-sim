@@ -1,0 +1,5 @@
+base (Reservation-EFT) validation objective: 0.3876
+[run 0] gen  0  val=0.5835  (base 0.3876, best 0.5835@0)  9s
+[run 0] gen  5  val=0.5470  (base 0.3876, best 0.5470@5)  342s
+[run 0] gen 10  val=0.5398  (base 0.3876, best 0.5398@10)  615s
+== run 0: best validation 0.5398 at gen 10 vs base 0.3876: not better

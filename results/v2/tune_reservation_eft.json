@@ -1,0 +1,69 @@
+{
+ "best": {
+  "reserve": 3,
+  "margin": 0.85,
+  "objective": 0.4340835242139406
+ },
+ "grid": [
+  {
+   "reserve": 3,
+   "margin": 0.85,
+   "objective": 0.4340835242139406
+  },
+  {
+   "reserve": 1,
+   "margin": 0.7,
+   "objective": 0.43608764117922405
+  },
+  {
+   "reserve": 2,
+   "margin": 0.7,
+   "objective": 0.43617584459601044
+  },
+  {
+   "reserve": 3,
+   "margin": 0.7,
+   "objective": 0.43620648940974105
+  },
+  {
+   "reserve": 3,
+   "margin": 1.0,
+   "objective": 0.43685031330475654
+  },
+  {
+   "reserve": 0,
+   "margin": 0.7,
+   "objective": 0.4378297317612448
+  },
+  {
+   "reserve": 0,
+   "margin": 0.85,
+   "objective": 0.44066859333682473
+  },
+  {
+   "reserve": 2,
+   "margin": 0.85,
+   "objective": 0.44111573915864827
+  },
+  {
+   "reserve": 1,
+   "margin": 0.85,
+   "objective": 0.44146063686715126
+  },
+  {
+   "reserve": 1,
+   "margin": 1.0,
+   "objective": 0.4427169898179128
+  },
+  {
+   "reserve": 2,
+   "margin": 1.0,
+   "objective": 0.4431885484492208
+  },
+  {
+   "reserve": 0,
+   "margin": 1.0,
+   "objective": 0.4471810674541904
+  }
+ ]
+}

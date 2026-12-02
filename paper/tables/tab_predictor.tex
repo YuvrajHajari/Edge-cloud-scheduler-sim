@@ -1,0 +1,13 @@
+\begin{tabular}{lllrrrr}
+\toprule
+Load & Trajectory & Class & $n$ & FIFO MAE & PA MAE & Exact \\
+ & & & & (ms) & (ms) & (\%) \\
+\midrule
+1.0$\times$ & greedy-queue & microservice & 30,167 & 179.31 & 0.17 & 94.9 \\
+1.0$\times$ & greedy-queue & AI task & 2,034 & 58.94 & 27.77 & 84.9 \\
+1.5$\times$ & greedy-queue & microservice & 44,896 & 951.84 & 0.73 & 69.2 \\
+1.5$\times$ & greedy-queue & AI task & 2,944 & 104.37 & 65.73 & 34.9 \\
+2.0$\times$ & FIFO oracle & microservice & 59,126 & 2474.18 & 0.82 & 62.7 \\
+2.0$\times$ & FIFO oracle & AI task & 3,152 & 218.81 & 184.23 & 28.3 \\
+\bottomrule
+\end{tabular}

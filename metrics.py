@@ -59,6 +59,115 @@ def summarize(scheduler_name: str, tasks: list, sim_time_ms: float) -> RunSummar
     )
 
 
+MISS_W = 2.0   # deadline-miss penalty in the realized-cost objective
+
+
+def realized_cost(task, cfg, include_miss=True):
+    """Realized per-task cost: the joint latency/energy cost of task.py plus a
+    MISS_W penalty if the deadline was missed."""
+    c = (task.gamma_t * task.total_latency_ms / cfg.latency_norm_ms
+         + task.gamma_e * task.energy_mj / cfg.energy_norm_mj)
+    if include_miss and not task.deadline_met:
+        c += MISS_W
+    return c
+
+
+def unfinished_cost(task, cfg, end_time_ms):
+    """Cost charged to a task that never completed: MISS_W plus the latency
+    term evaluated at its CENSORED latency (time in system until the end of
+    the run), which is a lower bound on its true latency. Energy is not
+    charged (the work was never executed).
+
+    Correctness note (fixed 2026-11-29, see CLAIMS.md C12): an earlier
+    version charged only MISS_W, which made never finishing a late task
+    CHEAPER than finishing it late -- a non-monotone objective. With the
+    censored-latency charge, finishing at any time t is never charged more
+    than remaining unfinished past t (for the latency+miss terms)."""
+    return MISS_W + task.gamma_t * max(0.0, end_time_ms - task.arrival_time_ms) / cfg.latency_norm_ms
+
+
+def objective(sim) -> float:
+    """THE paper objective: mean realized cost per ARRIVED task. Completed
+    tasks pay realized_cost; unfinished tasks pay unfinished_cost.
+    Identical for every policy."""
+    arrived = sim.arrived_tasks
+    end = sim.env.now
+    tot = sum(realized_cost(t, sim.cfg) if t.total_latency_ms is not None
+              else unfinished_cost(t, sim.cfg, end) for t in arrived)
+    return tot / max(1, len(arrived))
+
+
+@dataclass
+class FullSummary:
+    """v2 summary: denominators are ARRIVED tasks, not completed ones.
+    A task that never completes counts as a deadline miss (with drain_ms >
+    max deadline this is exact, see config.SimConfig.drain_ms)."""
+    scheduler_name: str
+    n_arrived: int
+    n_completed: int
+    completion_rate: float
+    miss_rate: float                 # overall, unfinished = missed
+    miss_rate_micro: float
+    miss_rate_ai: float
+    mean_latency_micro_ms: float     # over completed tasks of that class
+    p95_latency_micro_ms: float
+    p99_latency_micro_ms: float
+    mean_latency_ai_ms: float
+    p95_latency_ai_ms: float
+    mean_energy_mj: float            # over completed tasks
+    mean_cost: float                 # over completed tasks
+    goodput_per_s: float             # deadline-meeting completions per second of arrivals
+    objective: float                 # mean realized cost per arrived task (paper objective)
+
+    def as_dict(self):
+        return asdict(self)
+
+
+def _pct(vals, q):
+    if not vals:
+        return float("nan")
+    s = sorted(vals)
+    k = (len(s) - 1) * q / 100.0
+    lo = int(k)
+    hi = min(lo + 1, len(s) - 1)
+    return s[lo] + (s[hi] - s[lo]) * (k - lo)
+
+
+def full_summary(scheduler_name: str, sim) -> FullSummary:
+    arrived = sim.arrived_tasks
+    done = [t for t in arrived if t.total_latency_ms is not None]
+    micro_all = [t for t in arrived if t.task_type == TaskType.MICROSERVICE]
+    ai_all = [t for t in arrived if t.task_type == TaskType.AI_TASK]
+
+    def miss(lst):
+        if not lst:
+            return float("nan")
+        return 1.0 - sum(1 for t in lst if t.deadline_met) / len(lst)
+
+    def lat(lst):
+        return [t.total_latency_ms for t in lst if t.total_latency_ms is not None]
+
+    lm, la = lat(micro_all), lat(ai_all)
+    return FullSummary(
+        scheduler_name=scheduler_name,
+        n_arrived=len(arrived),
+        n_completed=len(done),
+        completion_rate=len(done) / len(arrived) if arrived else float("nan"),
+        miss_rate=miss(arrived),
+        miss_rate_micro=miss(micro_all),
+        miss_rate_ai=miss(ai_all),
+        mean_latency_micro_ms=stats.mean(lm) if lm else float("nan"),
+        p95_latency_micro_ms=_pct(lm, 95),
+        p99_latency_micro_ms=_pct(lm, 99),
+        mean_latency_ai_ms=stats.mean(la) if la else float("nan"),
+        p95_latency_ai_ms=_pct(la, 95),
+        mean_energy_mj=stats.mean(t.energy_mj for t in done) if done else float("nan"),
+        mean_cost=stats.mean(t.cost for t in done) if done else float("nan"),
+        goodput_per_s=sum(1 for t in done if t.deadline_met) / (sim.cfg.sim_time_ms / 1000.0),
+        objective=objective(sim),
+    )
+
+
 def print_summary_table(summaries: list):
     """Quick console table -- no external deps needed for a sanity check."""
     headers = ["Scheduler", "Latency(ms)", "Energy(mJ)", "Cost", "MissRate", "Throughput/s"]

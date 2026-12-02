@@ -28,9 +28,9 @@ arrivals, a larger architectural change), not the full optimization, but
 it targets the exact correlated pile-up mechanism identified empirically.
 """
 
-from collections import deque
+from collections import deque, defaultdict
 
-from config import OFFLOAD_TARGETS, SimConfig
+from config import SimConfig, offload_targets
 from schedulers import BaseScheduler
 
 
@@ -45,9 +45,9 @@ class UrgencyWeightedOracle(BaseScheduler):
         now = task.arrival_time_ms
         best_node, best_cost = None, float("inf")
 
-        for name in OFFLOAD_TARGETS:
+        for name in offload_targets(nodes):
             node = nodes[name]
-            spec = node.spec
+            spec = node.effective_spec()
 
             tx_delay = task.transmission_delay_ms(spec)
             predicted_arrival = now + tx_delay
@@ -87,7 +87,7 @@ class BatchWindowOracle(BaseScheduler):
         self.window_ms = window_ms
         self.pileup_penalty = pileup_penalty
         # per-node deque of recent commit timestamps
-        self._recent_commits = {n: deque() for n in OFFLOAD_TARGETS}
+        self._recent_commits = defaultdict(deque)
 
     def _recent_commit_count(self, name, now):
         dq = self._recent_commits[name]
@@ -99,9 +99,9 @@ class BatchWindowOracle(BaseScheduler):
         now = task.arrival_time_ms
         best_node, best_cost = None, float("inf")
 
-        for name in OFFLOAD_TARGETS:
+        for name in offload_targets(nodes):
             node = nodes[name]
-            spec = node.spec
+            spec = node.effective_spec()
 
             tx_delay = task.transmission_delay_ms(spec)
             predicted_arrival = now + tx_delay

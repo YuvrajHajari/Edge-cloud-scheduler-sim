@@ -1,0 +1,19 @@
+base (Reservation-EFT) validation objective: 0.3876
+[run 0] gen  0  val=0.4002  (base 0.3876, best 0.4002@0)  8s
+[run 0] gen  5  val=0.3941  (base 0.3876, best 0.3941@5)  305s
+[run 0] gen 10  val=0.3924  (base 0.3876, best 0.3924@10)  529s
+[run 0] gen 15  val=0.3918  (base 0.3876, best 0.3918@15)  737s
+[run 0] gen 20  val=0.3925  (base 0.3876, best 0.3918@15)  970s
+== run 0: best validation 0.3918 at gen 15 vs base 0.3876: not better
+[run 1] gen  0  val=0.4002  (base 0.3876, best 0.4002@0)  6s
+[run 1] gen  5  val=0.3948  (base 0.3876, best 0.3948@5)  168s
+[run 1] gen 10  val=0.3912  (base 0.3876, best 0.3912@10)  363s
+[run 1] gen 15  val=0.3923  (base 0.3876, best 0.3912@10)  570s
+[run 1] gen 20  val=0.3922  (base 0.3876, best 0.3912@10)  748s
+== run 1: best validation 0.3912 at gen 10 vs base 0.3876: not better
+[run 2] gen  0  val=0.4002  (base 0.3876, best 0.4002@0)  6s
+[run 2] gen  5  val=0.3924  (base 0.3876, best 0.3924@5)  282s
+[run 2] gen 10  val=0.3931  (base 0.3876, best 0.3924@5)  499s
+[run 2] gen 15  val=0.3925  (base 0.3876, best 0.3924@5)  760s
+[run 2] gen 20  val=0.3927  (base 0.3876, best 0.3924@5)  127768s
+== run 2: best validation 0.3924 at gen 5 vs base 0.3876: not better

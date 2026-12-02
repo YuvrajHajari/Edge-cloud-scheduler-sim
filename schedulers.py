@@ -19,7 +19,7 @@ from abc import ABC, abstractmethod
 
 import itertools as _itertools
 
-from config import OFFLOAD_TARGETS, TaskType
+from config import OFFLOAD_TARGETS, TaskType, offload_targets, edge_targets
 
 
 class BaseScheduler(ABC):
@@ -41,9 +41,11 @@ class RoundRobinScheduler(BaseScheduler):
     name = "Round-Robin"
 
     def __init__(self):
-        self._cycle = itertools.cycle(OFFLOAD_TARGETS)
+        self._cycle = None
 
     def choose_node(self, task, nodes: dict) -> str:
+        if self._cycle is None:
+            self._cycle = itertools.cycle(offload_targets(nodes))
         return next(self._cycle)
 
 
@@ -56,7 +58,7 @@ class RandomScheduler(BaseScheduler):
         self.rng = rng
 
     def choose_node(self, task, nodes: dict) -> str:
-        return self.rng.choice(OFFLOAD_TARGETS)
+        return self.rng.choice(offload_targets(nodes))
 
 
 class GreedyShortestQueueScheduler(BaseScheduler):
@@ -71,7 +73,7 @@ class GreedyShortestQueueScheduler(BaseScheduler):
     name = "Greedy-Shortest-Queue"
 
     def choose_node(self, task, nodes: dict) -> str:
-        return min(OFFLOAD_TARGETS, key=lambda n: nodes[n].queue_length)
+        return min(offload_targets(nodes), key=lambda n: nodes[n].queue_length)
 
 
 class TypeAwareStaticScheduler(BaseScheduler):
@@ -95,9 +97,11 @@ class TypeAwareStaticScheduler(BaseScheduler):
     name = "Type-Aware Static"
 
     def __init__(self):
-        self._edge_cycle = _itertools.cycle([n for n in OFFLOAD_TARGETS if n != "cloud"])
+        self._edge_cycle = None
 
     def choose_node(self, task, nodes: dict) -> str:
         if task.task_type == TaskType.AI_TASK:
             return "cloud"
+        if self._edge_cycle is None:
+            self._edge_cycle = _itertools.cycle(edge_targets(nodes))
         return next(self._edge_cycle)

@@ -1,0 +1,15 @@
+# Python bytecode / tooling
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Local Claude Code / plugin data (machine-specific, not project content)
+.claude/
+
+# LaTeX build logs (paper/main.pdf itself is committed)
+paper/*.log
+paper/*.blg
+paper/*.aux
+paper/*.bbl
